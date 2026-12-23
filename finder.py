@@ -174,7 +174,13 @@ def make(style, length, digits, under, period):
         name = name[:i] + random.choice(seps) + name[i + 1:]
     return name
 
-db = sqlite3.connect("finder.db", check_same_thread=False)
+import sys
+from pathlib import Path
+
+APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+DB_PATH = APP_DIR / "finder.db"
+
+db = sqlite3.connect(str(DB_PATH), check_same_thread=False)
 lock = threading.Lock()
 db.executescript("""create table if not exists names(name text primary key, fav int default 0, claimed int default 0);
 create table if not exists results(name text, site text, status text, at real, note text default '', primary key(name, site));""")
