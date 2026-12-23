@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 import finder
 
 APP_NAME = "ogtool"
-CURRENT_VERSION = "1.0.1"
+CURRENT_VERSION = "1.0.2"
 APP_EXE = os.path.basename(sys.executable) if getattr(sys, "frozen", False) else "ogtool.exe"
 
 
