@@ -1,0 +1,13 @@
+# Universal Username Finder
+
+A Windows desktop application for checking username availability across multiple platforms.
+
+## Features
+- Username availability checks
+- Desktop application interface
+- Multiple platform integrations
+- Version tracking
+- Automatic updates (in development)
+
+## Version
+1.0.0
