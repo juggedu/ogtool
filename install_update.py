@@ -1,97 +1,72 @@
+"""Install a packaged release after the old app exits; preserve user data."""
 import os
-import sys
-import time
 import shutil
-import zipfile
-import tempfile
+import stat
 import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
 import psutil
 
 def install_update(zip_path, app_dir, app_exe, pid):
-    app_dir = os.path.abspath(app_dir)
-    staging = tempfile.mkdtemp(prefix="ogtool_update_")
-    backup = app_dir + "_backup"
-
+    app_dir=Path(app_dir).resolve()
+    if app_exe.lower()!="ogtool.exe" or not (app_dir/app_exe).is_file():
+        print("Update refused: expected the installed ogtool.exe.")
+        return False
+    stage=Path(tempfile.mkdtemp(prefix="ogtool-stage-",dir=app_dir.parent))
+    backup=None
+    moved=[]
+    installed=[]
     try:
-        # Wait for the old app process to exit.
         try:
-            process = psutil.Process(int(pid))
-            process.wait(timeout=120)
+            psutil.Process(int(pid)).wait(timeout=120)
         except psutil.NoSuchProcess:
             pass
-
-        # Extract and validate the release.
-        with zipfile.ZipFile(zip_path, "r") as archive:
-            root = os.path.realpath(staging)
-
+        with zipfile.ZipFile(zip_path) as archive:
+            root=stage.resolve()
             for item in archive.infolist():
-                target = os.path.realpath(
-                    os.path.join(staging, item.filename)
-                )
-                if not target.startswith(root + os.sep):
-                    raise ValueError("Unsafe ZIP path")
-
-            archive.extractall(staging)
-
-        source = os.path.join(staging, "ogtool")
-
-        if not os.path.isfile(os.path.join(source, app_exe)):
-            raise ValueError("App executable missing")
-
-        # Back up the current app.
-        if os.path.exists(backup):
-            shutil.rmtree(backup)
-
-        shutil.copytree(app_dir, backup)
-
-        # Preserve the database.
-        database = os.path.join(app_dir, "finder.db")
-        saved_database = None
-
-        if os.path.exists(database):
-            saved_database = os.path.join(staging, "finder.db")
-            shutil.copy2(database, saved_database)
-
-        # Replace application files.
-        for name in os.listdir(source):
-            src = os.path.join(source, name)
-            dst = os.path.join(app_dir, name)
-
-            if os.path.isdir(src):
-                if os.path.exists(dst):
-                    shutil.rmtree(dst)
-                shutil.copytree(src, dst)
-            else:
-                shutil.copy2(src, dst)
-
-        if saved_database:
-            shutil.copy2(saved_database, database)
-
-        os.remove(zip_path)
-        subprocess.Popen([os.path.join(app_dir, app_exe)])
+                target=(stage/item.filename).resolve()
+                if not target.is_relative_to(root) or stat.S_ISLNK(item.external_attr>>16):
+                    raise ValueError("Unsafe ZIP entry")
+            archive.extractall(stage)
+        source=stage/"ogtool"
+        required=[app_exe,"_internal","install_update.exe"]
+        if not (source/app_exe).is_file() or not (source/"_internal").is_dir() or not (source/"install_update.exe").is_file():
+            raise ValueError("Incomplete packaged release")
+        backup=Path(tempfile.mkdtemp(prefix=app_dir.name+"_backup_",dir=app_dir.parent))
+        # Only replace program files. The database, imported names and user data stay in place.
+        for name in required:
+            dst=app_dir/name
+            if dst.exists():
+                os.replace(dst,backup/name)
+                moved.append(name)
+            os.replace(source/name,dst)
+            installed.append(name)
+        subprocess.Popen([str(app_dir/app_exe)],cwd=str(app_dir))
+        try:
+            os.remove(zip_path)
+        except OSError:
+            pass
         return True
-
-    except Exception as error:
-        print("Update failed:", error)
-
-        # Restore the previous app if replacement failed.
-        if os.path.exists(backup):
-            for name in os.listdir(backup):
-                src = os.path.join(backup, name)
-                dst = os.path.join(app_dir, name)
-
-                if os.path.isdir(src):
-                    if os.path.exists(dst):
-                        shutil.rmtree(dst)
-                    shutil.copytree(src, dst)
-                else:
-                    shutil.copy2(src, dst)
-
+    except Exception as exc:
+        print("Update failed:",exc)
+        for name in reversed(installed):
+            dst=app_dir/name
+            try:
+                if dst.is_dir(): shutil.rmtree(dst)
+                elif dst.exists(): dst.unlink()
+            except OSError as error:
+                print("Rollback removal failed:",error)
+        for name in reversed(moved):
+            try:
+                os.replace(backup/name,app_dir/name)
+            except OSError as error:
+                print("Rollback restore failed:",error)
+        if backup: print("Backup:",backup)
         return False
-
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(stage,ignore_errors=True)
 
-
-if __name__ == "__main__" and len(sys.argv) == 5:
-    install_update(*sys.argv[1:])
+if __name__=="__main__" and len(sys.argv)==5:
+    sys.exit(0 if install_update(*sys.argv[1:]) else 1)
